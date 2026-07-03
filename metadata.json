@@ -1,0 +1,6 @@
+{
+  "name": "Expense AI",
+  "description": "Modern, clean, and beginner-friendly responsive web application for managing expenses by uploading invoices and bills with AI extraction.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

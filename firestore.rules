@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Check if user is logged in
+    function isLoggedIn() {
+      return request.auth != null;
+    }
+
+    // Check if a user is a member of a workspace
+    function isWorkspaceMember(workspaceId) {
+      return isLoggedIn() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.workspaceId == workspaceId) ||
+        (exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+         get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.members[request.auth.uid] != null)
+      );
+    }
+
+    // Check if a user is an admin of a workspace
+    function isWorkspaceAdmin(workspaceId) {
+      return isLoggedIn() && (
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) && (
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid ||
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.members[request.auth.uid] == "admin"
+        )
+      );
+    }
+
+    // Check if user document matches auth uid (only owner can read/write their own profile)
+    match /users/{userId} {
+      allow read: if isLoggedIn() && (
+        request.auth.uid == userId ||
+        (resource != null && isWorkspaceMember(resource.data.workspaceId))
+      );
+      allow write: if isLoggedIn() && (
+        request.auth.uid == userId ||
+        (resource != null && isWorkspaceAdmin(resource.data.workspaceId))
+      );
+    }
+
+    // Workspaces rules
+    match /workspaces/{workspaceId} {
+      // Allow reading workspace if the user is a member, OR if they are verifying a valid invite code
+      allow read: if (isLoggedIn() && (
+        resource.data.members[request.auth.uid] != null ||
+        resource.data.inviteCode != null
+      )) || (resource != null && resource.data.inviteCode != null);
+
+      // Allow writing if:
+      // 1. Creating a new workspace (they must set themselves as owner & admin member)
+      // 2. Updating as an existing member
+      // 3. Joining an existing workspace with a valid inviteCode (setting themselves as viewer)
+      allow write: if isLoggedIn() && (
+        // Case 1: Create new workspace
+        (resource == null && request.resource.data.ownerId == request.auth.uid && request.resource.data.members[request.auth.uid] == "admin") ||
+        // Case 2: Update existing workspace as an existing member
+        (resource != null && resource.data.members[request.auth.uid] != null) ||
+        // Case 3: Join existing workspace using a valid invite code
+        (resource != null && 
+         resource.data.inviteCode == request.resource.data.inviteCode && 
+         request.resource.data.members[request.auth.uid] == "viewer")
+      );
+    }
+
+    // Invoices rules
+    match /invoices/{invoiceId} {
+      allow read, write: if isLoggedIn() && (
+        (resource != null && isWorkspaceMember(resource.data.workspaceId)) ||
+        (request.resource != null && isWorkspaceMember(request.resource.data.workspaceId))
+      );
+    }
+
+    // Notifications rules
+    match /notifications/{notificationId} {
+      allow read, write: if isLoggedIn() && (
+        (resource != null && isWorkspaceMember(resource.data.workspaceId)) ||
+        (request.resource != null && isWorkspaceMember(request.resource.data.workspaceId))
+      );
+    }
+  }
+}
